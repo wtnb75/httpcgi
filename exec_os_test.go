@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -54,6 +55,24 @@ func TestOsExists(t *testing.T) {
 	}
 }
 
+// runRetryTxtBusy runs the command, retrying while exec fails with ETXTBSY.
+// Parallel tests fork concurrently, and a child forked between WriteFile's open
+// and close briefly inherits the script's write fd until its own exec, so
+// exec of a freshly written script can transiently fail with "text file busy"
+// (golang/go#22315).
+func runRetryTxtBusy(runner OsRunner, conf SrvConfig, name string, env map[string]string, stdout, stderr io.Writer) error {
+	var err error
+	for i := 0; i < 20; i++ {
+		stdin := io.NopCloser(&bytes.Buffer{})
+		err = runner.Run(conf, name, env, stdin, stdout, stderr, context.Background())
+		if !errors.Is(err, syscall.ETXTBSY) {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return err
+}
+
 func TestOsRun(t *testing.T) {
 	t.Parallel()
 	runner := OsRunner{}
@@ -64,15 +83,13 @@ func TestOsRun(t *testing.T) {
 		t.Error("tmpdir", err)
 	}
 	conf.BaseDir = tmpd
-	ctx := context.Background()
 	if err = os.WriteFile(filepath.Join(tmpd, "cmd1"), []byte("#! /bin/sh\n"), 0755); err != nil {
 		t.Error("writefile", err)
 	}
 	env := map[string]string{}
-	stdin := io.NopCloser(&bytes.Buffer{})
 	stdout := &bytes.Buffer{}
 	stderr := &bytes.Buffer{}
-	if err = runner.Run(conf, "cmd1", env, stdin, stdout, stderr, ctx); err != nil {
+	if err = runRetryTxtBusy(runner, conf, "cmd1", env, stdout, stderr); err != nil {
 		t.Error("error", err)
 	}
 	if stdout.Len() != 0 {
@@ -239,15 +256,13 @@ func TestOsRunTimeout(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpd)
 	conf.BaseDir = tmpd
-	ctx := context.Background()
 	if err = os.WriteFile(filepath.Join(tmpd, "cmd1"), []byte("#! /bin/sh\nsleep 10"), 0755); err != nil {
 		t.Error("writefile", err)
 	}
 	env := map[string]string{}
-	stdin := io.NopCloser(&bytes.Buffer{})
 	stdout := &bytes.Buffer{}
 	stderr := &bytes.Buffer{}
-	err = runner.Run(conf, "cmd1", env, stdin, stdout, stderr, ctx)
+	err = runRetryTxtBusy(runner, conf, "cmd1", env, stdout, stderr)
 	if err == nil {
 		t.Error("no timeout ?")
 	}
