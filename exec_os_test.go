@@ -62,7 +62,7 @@ func TestOsExists(t *testing.T) {
 // (golang/go#22315).
 func runRetryTxtBusy(runner OsRunner, conf SrvConfig, name string, env map[string]string, stdout, stderr io.Writer) error {
 	var err error
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		stdin := io.NopCloser(&bytes.Buffer{})
 		err = runner.Run(conf, name, env, stdin, stdout, stderr, context.Background())
 		if !errors.Is(err, syscall.ETXTBSY) {
